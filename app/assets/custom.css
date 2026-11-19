@@ -1363,39 +1363,63 @@ select.form-select::picker-icon {
 .alert {
   border-radius: var(--r-md) !important;
   border: 1px solid var(--rule) !important;
-  border-left-width: 3px !important;
   font-size: 12.5px;
   padding: 11px 14px;
   color: var(--ink) !important;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.alert-dismissible {
+  padding-right: 38px !important;
+}
+.alert-dismissible .btn-close {
+  padding: 12px 14px;
+  font-size: 10px;
 }
 .alert-info {
   background: var(--bg-elev) !important;
   border-color: var(--rule) !important;
-  border-left-color: var(--accent) !important;
-  color: var(--ink) !important;
+  color: var(--ink-2) !important;
 }
 .alert-success {
   background: var(--accent-soft) !important;
-  border-color: oklch(0.56 0.14 150 / 0.35) !important;
-  border-left-color: var(--good) !important;
+  border-color: oklch(0.56 0.14 150 / 0.38) !important;
   color: var(--ink) !important;
 }
 .alert-warning {
-  background: oklch(0.72 0.13 70 / 0.12) !important;
-  border-color: oklch(0.72 0.13 70 / 0.40) !important;
-  border-left-color: var(--warn) !important;
+  background: oklch(0.72 0.13 70 / 0.09) !important;
+  border-color: oklch(0.72 0.13 70 / 0.36) !important;
   color: var(--ink) !important;
 }
 .alert-danger {
-  background: oklch(0.58 0.16 25 / 0.12) !important;
-  border-color: oklch(0.58 0.16 25 / 0.40) !important;
-  border-left-color: var(--bad) !important;
-  color: var(--ink) !important;
+  background: oklch(0.58 0.16 25 / 0.10) !important;
+  border-color: oklch(0.58 0.16 25 / 0.52) !important;
+  color: oklch(0.42 0.16 25) !important;
+  font-weight: 500;
+}
+[data-theme='dark'] .alert-danger {
+  background: oklch(0.58 0.16 25 / 0.15) !important;
+  border-color: oklch(0.66 0.16 25 / 0.55) !important;
+  color: oklch(0.80 0.13 25) !important;
+}
+.alert-fault-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  background: var(--bad);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  flex-shrink: 0;
 }
 .alert-secondary {
   background: var(--bg-inset) !important;
   border-color: var(--rule) !important;
-  border-left-color: var(--ink-3) !important;
   color: var(--ink-2) !important;
 }
 
@@ -1533,7 +1557,6 @@ select.form-select::picker-icon {
 .cta-banner {
   background: var(--bg-elev);
   border: 1px solid var(--rule);
-  border-left: 3px solid var(--accent);
   border-radius: var(--r-md);
   padding: 16px 20px;
   display: flex;
@@ -2194,20 +2217,14 @@ select.form-select::picker-icon {
 /* Inline toasts & confirmation bar */
 .mt-toast {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 8px;
   padding: 10px 14px;
   margin-bottom: 14px;
-  background: var(--bg-elev);
-  border: 1px solid var(--rule);
-  border-left: 3px solid var(--accent);
   border-radius: var(--r-md);
   font-size: 12.5px;
-  color: var(--ink);
 }
-.mt-toast.is-warn { border-left-color: var(--warn); }
-.mt-toast.is-bad  { border-left-color: var(--bad); }
 
 .mt-confirm-bar {
   display: flex;

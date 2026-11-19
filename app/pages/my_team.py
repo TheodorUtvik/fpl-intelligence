@@ -88,6 +88,15 @@ def _status_pill(status: str | None):
     return html.Span(label, className=cls)
 
 
+def _fault_alert(message: str, *, dismissable: bool = True) -> dbc.Alert:
+    return dbc.Alert(
+        [html.Span("Error", className="alert-fault-tag"), html.Span(str(message))],
+        color="danger",
+        dismissable=dismissable,
+        className="mt-toast is-bad",
+    )
+
+
 def _is_price_drop_error(err: str) -> bool:
     return err.startswith("Saved selling prices exceed")
 
@@ -397,7 +406,9 @@ layout = html.Div(
             [
                 html.Summary("Import or replace squad"),
                 html.P(
-                    "Import the most recent public deadline squad. A failed import keeps your existing plan.",
+                    "Imports your most recent locked deadline squad from the public FPL API "
+                    "(pre-deadline transfers made in FPL stay private until the next GW deadline locks). "
+                    "A failed import keeps your existing plan.",
                     className="page-desc",
                 ),
                 html.Div(
@@ -912,7 +923,7 @@ def stage_transfer(apply_clicks, cancel_clicks, pid, _refresh, version):
         }
         return pending, ""
     except (ValueError, KeyError, StopIteration, TypeError) as error:
-        return None, dbc.Alert(str(error), color="warning", dismissable=True, className="mt-toast is-warn")
+        return None, _fault_alert(str(error))
 
 
 @callback(
@@ -1015,9 +1026,7 @@ def mutate_team(
         return (refresh or 0) + 1, dbc.Alert(message, color="success", dismissable=True, className="mt-toast")
     except Exception as error:
         # Preserve mt-refresh as no_update on errors so typed inputs and open panels are never wiped.
-        return dash.no_update, dbc.Alert(
-            str(error), color="warning", dismissable=True, className="mt-toast is-warn"
-        )
+        return dash.no_update, _fault_alert(str(error))
 
 
 @callback(
@@ -1118,7 +1127,7 @@ def render_transfers(opened, _):
             initial_free_transfers=team.get("initial_free_transfers"),
         )
     except ValueError as error:
-        return dbc.Alert(str(error), color="warning")
+        return _fault_alert(str(error), dismissable=False)
 
     if not recs:
         return dbc.Alert(

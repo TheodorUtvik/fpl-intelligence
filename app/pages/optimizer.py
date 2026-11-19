@@ -315,7 +315,10 @@ def run_optimizer(n_clicks, squad_type, budget=100.0, locked_ids=None, excluded_
             squad_df = result["squad"]
             title_extra = ""
     except ValueError as exc:
-        return dbc.Alert(str(exc), color="warning")
+        return dbc.Alert(
+            [html.Span("Error", className="alert-fault-tag"), html.Span(str(exc))],
+            color="danger",
+        )
 
     if result["status"] != "Optimal":
         return dbc.Alert(

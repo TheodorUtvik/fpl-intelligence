@@ -33,8 +33,12 @@ bouncy springs, glassmorphism bloat, or hardcoded hex colors in Python:
   - `--font-serif`: Instrument Serif (`.page-title`, featured hero callouts).
   - `--font-mono`: JetBrains Mono with tabular numerals (`tnum`, `zero`) for every metric,
     eyebrow, table number, price, GW badge, and `.kbd` hint.
-- **Elevation & Borders:** Flat surface contrast + crisp `1px solid var(--rule)` hairlines.
-  No card drop-shadows (shadows reserved strictly for floating pitch tokens & overlays).
+- **Elevation & Borders:** Flat surface contrast + crisp uniform `1px solid var(--rule)` hairlines.
+  No card drop-shadows (shadows reserved strictly for floating pitch tokens & overlays), and
+  **no thick colored left accent/tick bars** on alerts, toasts, or banners.
+- **Alert Hierarchy:** Keep `.alert-info` calm neutral paper, `.alert-warning` soft ochre advisory,
+  and `.alert-danger` (fault/validation errors) unmistakably distinct with terracotta tint/border/text
+  plus an inline mono `Error` pill (`.alert-fault-tag`).
 - **Editorial Copy Restraint:**
   - **No pulsing live dots** or idle continuous animations at rest.
   - **No em-dashes (`—`)** in visible UI copy (use middots `·`, colons, hyphens, or plain sentences).

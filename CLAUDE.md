@@ -84,6 +84,11 @@ CI runs daily via `.github/workflows/refresh_fpl.yml` and `.github/workflows/ref
 
 ## Design System & Motion UX
 
-All styling lives in `app/assets/custom.css` using CSS custom properties (`--ink`, `--accent`, `--bg-elev`, etc.) with `[data-theme='dark']` overrides and `oklch()` semantic accents. Font stack: Inter (body), JetBrains Mono (`mono`), Instrument Serif (`serif`). Do not add inline styles for colours or typography, never use em-dashes (`—`) in visible UI copy, and never add pulsing status dots.
+All styling lives in `app/assets/custom.css` using CSS custom properties (`--ink`, `--accent`, `--bg-elev`, etc.) with `[data-theme='dark']` overrides and `oklch()` semantic accents. Font stack: Inter (body), JetBrains Mono (`mono`), Instrument Serif (`serif`). Do not add inline styles for colours or typography, never use em-dashes (`—`) in visible UI copy, never add pulsing status dots, and never use thick colored left tick bars on alerts or banners (keep uniform `1px` borders; distinguish fault/error messages via `color="danger"` + `.alert-fault-tag` from advisory warnings).
 
 For **all** UI, CSS, clientside JS, motion, and accessibility work, read and follow `.agents/skills/editorial-dash-motion-ux/SKILL.md`.
+
+## Owner / Local Testing Config
+
+- **Owner's FPL Team ID:** `888630` (keep out of hardcoded public UI input defaults, use for local testing/imports).
+- **FPL Public API Caveat:** `/api/entry/{team_id}/event/{gw}/picks/` only returns the last **locked deadline** squad. Pre-deadline transfers or lineup tweaks made in the official FPL app stay private behind FPL login until the upcoming gameweek deadline locks.

@@ -121,7 +121,7 @@ def test_bench_boost_mode_and_budget_lock_exclude_forwarding(page, monkeypatch):
     assert "Bench · all 15 score on Bench Boost" in texts
 
 
-def test_value_error_from_solver_renders_warning_alert_instead_of_crashing(page, monkeypatch):
+def test_value_error_from_solver_renders_fault_alert_instead_of_crashing(page, monkeypatch):
     squad = _squad()
     optimizer = Mock()
     optimizer.select_squad.side_effect = ValueError("A player cannot be both locked and excluded.")
@@ -129,8 +129,8 @@ def test_value_error_from_solver_renders_warning_alert_instead_of_crashing(page,
     monkeypatch.setattr(page, "get_optimizer", lambda: optimizer)
 
     output = page.run_optimizer(1, "squad", budget=100.0, locked_ids=[1], excluded_ids=[1])
-    assert output.color == "warning"
-    assert "both locked and excluded" in output.children
+    assert output.color == "danger"
+    assert "both locked and excluded" in str(output.children)
 
 
 def test_standalone_xi_has_no_bench(page, monkeypatch):

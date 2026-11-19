@@ -216,7 +216,8 @@ def test_finance_confirmation_error_preserves_mt_refresh_as_no_update(page, monk
         [],
     )
     assert result[0] is dash.no_update
-    assert "tick the confirmation box" in result[1].children
+    assert result[1].color == "danger"
+    assert "tick the confirmation box" in str(result[1].children)
     assert "mt-toast" in (result[1].className or "")
     configure.assert_not_called()
 
@@ -263,7 +264,8 @@ def test_mutate_team_guards_none_team_cleanly(page, monkeypatch):
     monkeypatch.setattr(page.tm, "load_team", lambda: None)
     refresh, alert = page.mutate_team(0, [1], [], None, 1, None, None, 1, 0, [], [], [], [], [], [])
     assert refresh is dash.no_update
-    assert "Import a team" in alert.children
+    assert alert.color == "danger"
+    assert "Import a team" in str(alert.children)
 
 
 def test_transfer_advice_passes_bank_and_ft_by_name_and_handles_empty_positive_gain(page, monkeypatch):
