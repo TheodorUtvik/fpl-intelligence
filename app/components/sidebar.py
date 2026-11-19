@@ -1,79 +1,133 @@
 """
 Sidebar navigation component.
-Static HTML — active state applied via clientside callback in app.py.
+Uses dcc.Link for true SPA navigation; active state is managed via clientside callback in app.py.
 """
 
-from dash import html
+from dash import dcc, html
 
-from app.data_loader import get_latest_gw
-
-NAV_ROUTES = {
-    "nav-home":      ("/",          "Overview"),
-    "nav-top50":     ("/top50",     "Top 50"),
-    "nav-optimizer": ("/optimizer", "Optimizer"),
-    "nav-results":   ("/results",   "GW Results"),
-}
+from app.data_loader import get_latest_gw, get_predict_gw
 
 # Map from pathname to (section, page_label)
-BREADCRUMBS = {
-    "/":           ("Analysis",  "Overview"),
-    "/top50":      ("Analysis",  "Top 50"),
-    "/optimizer":  ("Actions",   "Optimizer"),
-    "/my-team":    ("Actions",   "My Team"),
-    "/results":    ("History",   "GW Results"),
+BREADCRUMBS: dict[str, tuple[str, str]] = {
+    "/":          ("Analysis", "Overview"),
+    "/top50":     ("Analysis", "Top 50"),
+    "/optimizer": ("Actions",  "Optimizer"),
+    "/my-team":   ("Actions",  "My Team"),
+    "/results":   ("History",  "GW Results"),
 }
 
 
-def build_sidebar() -> html.Div:
+def sidebar_brand_sub_text(latest_gw: int, predict_gw: int) -> str:
+    if latest_gw <= 0 or predict_gw <= 0:
+        return "Season warming up"
+    return f"GW {min(predict_gw, 38)} · predicting"
+
+
+def sidebar_gw_meta_text(latest_gw: int) -> str:
+    if latest_gw <= 0:
+        return "Pre-GW 1"
+    return f"GW {min(latest_gw, 38)}"
+
+
+def _nav_link(label: str, href: str, link_id: str, shortcut: str) -> dcc.Link:
+    return dcc.Link(
+        [
+            html.Span(label),
+            html.Span(shortcut, className="kbd", **{"aria-hidden": "true"}),
+        ],
+        href=href,
+        className="nav-item",
+        id=link_id,
+    )
+
+
+def build_sidebar() -> html.Aside:
     latest_gw  = get_latest_gw()
-    predict_gw = latest_gw + 1
+    predict_gw = get_predict_gw()
 
-    return html.Div([
-        # ── Brand ────────────────────────────────────────────
-        html.Div([
-            html.Div([
-                html.Span(className="dot"),
-                "FPL.INTEL",
-            ], className="brand-mark"),
-            html.Div(f"GW {predict_gw} · predicting", className="brand-sub"),
-        ], className="sidebar-brand"),
-
-        # ── Analysis section ─────────────────────────────────
-        html.Div("Analysis", className="sidebar-section"),
-        html.Nav([
-            html.A("Overview",  href="/",      className="nav-item", id="nav-home"),
-            html.A("Top 50",    href="/top50", className="nav-item", id="nav-top50"),
-        ], className="sidebar-nav"),
-
-        # ── Actions section ──────────────────────────────────
-        html.Div("Actions", className="sidebar-section"),
-        html.Nav([
-            html.A("Optimizer", href="/optimizer", className="nav-item", id="nav-optimizer"),
-            html.A("My Team",   href="/my-team",   className="nav-item", id="nav-my-team"),
-        ], className="sidebar-nav"),
-
-        # ── History section ──────────────────────────────────
-        html.Div("History", className="sidebar-section"),
-        html.Nav([
-            html.A("GW Results", href="/results", className="nav-item", id="nav-results"),
-        ], className="sidebar-nav"),
-
-        # ── Footer ───────────────────────────────────────────
-        html.Div([
-            html.Div([
-                html.Span("model"),
-                html.Span("XGBoost"),
-            ], className="sidebar-meta"),
-            html.Div([
-                html.Span("GW data"),
-                html.Span(f"GW {latest_gw}"),
-            ], className="sidebar-meta"),
-            html.Button(
-                "◑ Dark",
-                id="theme-toggle",
-                className="theme-toggle",
-                n_clicks=0,
+    return html.Aside(
+        [
+            # Brand
+            html.Div(
+                [
+                    html.Div(
+                        [
+                            html.Span(className="dot", **{"aria-hidden": "true"}),
+                            "FPL.INTEL",
+                        ],
+                        className="brand-mark",
+                    ),
+                    html.Div(
+                        sidebar_brand_sub_text(latest_gw, predict_gw),
+                        id="sidebar-brand-sub",
+                        className="brand-sub",
+                    ),
+                ],
+                className="sidebar-brand",
             ),
-        ], className="sidebar-foot"),
 
-    ], className="sidebar")
+            # Analysis section
+            html.Div("Analysis", className="sidebar-section"),
+            html.Nav(
+                [
+                    _nav_link("Overview", "/",      "nav-home",  "1"),
+                    _nav_link("Top 50",   "/top50", "nav-top50", "2"),
+                ],
+                className="sidebar-nav",
+                **{"aria-label": "Analysis views"},
+            ),
+
+            # Actions section
+            html.Div("Actions", className="sidebar-section"),
+            html.Nav(
+                [
+                    _nav_link("Optimizer", "/optimizer", "nav-optimizer", "3"),
+                    _nav_link("My Team",   "/my-team",   "nav-my-team",   "4"),
+                ],
+                className="sidebar-nav",
+                **{"aria-label": "Squad tools"},
+            ),
+
+            # History section
+            html.Div("History", className="sidebar-section"),
+            html.Nav(
+                [
+                    _nav_link("GW Results", "/results", "nav-results", "5"),
+                ],
+                className="sidebar-nav",
+                **{"aria-label": "Historical results"},
+            ),
+
+            # Footer
+            html.Div(
+                [
+                    html.Div(
+                        [
+                            html.Span("model"),
+                            html.Span("XGBoost"),
+                        ],
+                        className="sidebar-meta",
+                    ),
+                    html.Div(
+                        [
+                            html.Span("GW data"),
+                            html.Span(
+                                sidebar_gw_meta_text(latest_gw),
+                                id="sidebar-gw-meta",
+                            ),
+                        ],
+                        className="sidebar-meta",
+                    ),
+                    html.Button(
+                        "◑ Dark",
+                        id="theme-toggle",
+                        className="theme-toggle",
+                        n_clicks=0,
+                        **{"aria-label": "Toggle colour theme"},
+                    ),
+                ],
+                className="sidebar-foot",
+            ),
+        ],
+        className="sidebar",
+    )

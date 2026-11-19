@@ -2,10 +2,18 @@ name: Stage 2 — Full pipeline
 
 on:
   schedule:
-    # Runs daily at 23:30 UTC. Exits immediately if 48h haven't elapsed
-    # since Stage 1, or if Stage 2 already processed the current GW.
-    - cron: "30 23 * * *"
+    # Runs daily off-peak at 02:47 UTC (staggered 30m after Stage 1).
+    # Catches up any pending GW immediately with FPL Opta + optional
+    # Understat enrichment without blocking or failing on Understat outages.
+    - cron: "47 2 * * *"
   workflow_dispatch:  # allow manual trigger from GitHub UI
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fpl-pipeline-data
+  cancel-in-progress: false
 
 jobs:
   pipeline:
@@ -14,12 +22,12 @@ jobs:
 
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
-          token: ${{ secrets.GH_PAT }}
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: "pip"
@@ -27,15 +35,18 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run Stage 2 — full pipeline
+      - name: Run Stage 2 — full pipeline & Understat enrichment
         id: pipeline
         run: python scripts/check_and_run_full_pipeline.py
 
-      - name: Commit updated data, model and predictions
+      - name: Commit and push updated data, model and predictions
         if: steps.pipeline.outputs.ran == 'true'
-        uses: stefanzweifel/git-auto-commit-action@v5
-        with:
-          commit_message: "chore: Stage 2 — full pipeline refresh [skip ci]"
-          file_pattern: "."
-          commit_user_name: "fpl-intelligence-bot"
-          commit_user_email: "bot@fpl-intelligence"
+        run: |
+          git config user.name "fpl-intelligence-bot"
+          git config user.email "bot@fpl-intelligence"
+          git pull --rebase --autostash origin dev
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: Stage 2 - full pipeline refresh [skip ci]"
+            git push origin HEAD:dev
+          fi

@@ -28,7 +28,6 @@ def test_current_season_start_year_uses_gw1_deadline():
 
 
 def test_current_season_start_year_ignores_row_order():
-    # GW1's deadline is what matters, not the first row physically
     events = _events(["2026-08-29T14:00:00Z", "2026-08-21T17:30:00Z"])
     events["id"] = [2, 1]
     assert current_season_start_year(events) == "2026"
@@ -49,13 +48,10 @@ def test_completeness_threshold_scales_with_pool_size(counts, expected):
 
 
 def test_completeness_threshold_never_below_floor():
-    # A tiny pool (e.g. a blank gameweek) must not produce a near-zero threshold
     assert completeness_threshold(pd.Series([10, 12, 11]), floor=100) == 100
 
 
 def test_completeness_threshold_single_complete_round_passes_itself():
-    # The very first round of a season has nothing to compare against yet —
-    # it must not be excluded just because it's alone in the series.
     counts = pd.Series([600])
     threshold = completeness_threshold(counts)
     assert 600 >= threshold
@@ -79,6 +75,24 @@ class TestUnderstatReadiness:
         fixtures = self._fixtures()
         matches = pd.DataFrame({"date": ["2026-08-22 14:00:00"] * 70})
         assert understat_ready_for_gw(matches, fixtures, 1) is True
+
+    def test_day_one_date_only_saturday_matches_count(self):
+        """Understat date-only strings (midnight UTC) on Saturday must not be
+        dropped when the earliest fixture kicks off at 14:00 UTC that same day."""
+        fixtures = self._fixtures()
+        matches = pd.DataFrame({"date": ["2026-08-22"] * 70})
+        assert understat_ready_for_gw(matches, fixtures, 1) is True
+
+    def test_future_gw_matches_do_not_bleed_into_gw(self):
+        """Rows from a subsequent gameweek (past gw_end) must not count toward GW1."""
+        fixtures = self._fixtures()
+        future = pd.DataFrame({"date": ["2026-08-29"] * 100})
+        assert understat_ready_for_gw(future, fixtures, 1) is False
+
+    def test_empty_matches_or_missing_date_column_returns_false(self):
+        fixtures = self._fixtures()
+        assert understat_ready_for_gw(pd.DataFrame(), fixtures, 1) is False
+        assert understat_ready_for_gw(pd.DataFrame({"xG": [0.5] * 100}), fixtures, 1) is False
 
     def test_blank_gameweek_is_always_ready(self):
         fixtures = self._fixtures(event=1)

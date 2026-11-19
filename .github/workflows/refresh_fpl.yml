@@ -2,23 +2,31 @@ name: Stage 1 — FPL data fetch
 
 on:
   schedule:
-    # Runs daily at 23:30 UTC. Exits immediately if GW is not finished
-    # or has already been fetched.
-    - cron: "30 23 * * *"
+    # Runs daily off-peak at 02:17 UTC. Exits immediately if GW is not
+    # finished & data_checked or has already been fetched.
+    - cron: "17 2 * * *"
   workflow_dispatch:  # allow manual trigger from GitHub UI
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fpl-pipeline-data
+  cancel-in-progress: false
 
 jobs:
   fetch:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
-          token: ${{ secrets.GH_PAT }}
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: "pip"
@@ -26,17 +34,25 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run Stage 1 — FPL fetch
+      - name: Run Stage 1 — FPL fetch & Opta-first pipeline
         id: fetch
         run: python scripts/check_and_fetch_fpl.py
 
-      - name: Commit updated FPL data and state
+      - name: Commit and push updated data, model and state
         if: steps.fetch.outputs.fetched == 'true' || steps.fetch.outputs.rollover == 'true'
-        uses: stefanzweifel/git-auto-commit-action@v5
-        with:
-          commit_message: >-
-            ${{ steps.fetch.outputs.rollover == 'true' && 'chore: season rollover — archive previous season [skip ci]'
-                || 'chore: Stage 1 — FPL data refresh [skip ci]' }}
-          file_pattern: "."
-          commit_user_name: "fpl-intelligence-bot"
-          commit_user_email: "bot@fpl-intelligence"
+        env:
+          ROLLOVER: ${{ steps.fetch.outputs.rollover }}
+        run: |
+          git config user.name "fpl-intelligence-bot"
+          git config user.email "bot@fpl-intelligence"
+          if [ "$ROLLOVER" = "true" ]; then
+            MSG="chore: season rollover - archive previous season [skip ci]"
+          else
+            MSG="chore: Stage 1 - FPL data and Opta pipeline refresh [skip ci]"
+          fi
+          git pull --rebase --autostash origin dev
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "$MSG"
+            git push origin HEAD:dev
+          fi

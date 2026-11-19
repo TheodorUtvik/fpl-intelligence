@@ -1,19 +1,26 @@
 # FPL Intelligence — TODO
 
-Items deferred from active development. Kept here so nothing gets lost.
+Items deferred from active development, plus recently completed milestones kept here for traceability.
 
 ---
 
-## ✅ Done: xG coverage-based Understat trigger (alternative to 48h delay)
+## Completed
 
-Implemented as `src/utils.understat_ready_for_gw()`, used by
-`scripts/check_and_run_full_pipeline.py`. Checks raw Understat match row
-count (scaled to the GW's actual fixture count, so blank/double GWs don't
-need a special case) rather than xG coverage. The 48h delay is now a
-floor, not the whole gate — readiness is checked after it, with a 96h
-hard deadline that proceeds anyway rather than stalling forever. Retry
-is free: if not ready, `full_pipeline_gw` just doesn't advance, so the
-next scheduled run retries automatically with no extra flag file needed.
+### ✅ Understat resilience & FPL-Opta-first pipeline
+- Official FPL API Opta metrics (`expected_goals`, `expected_assists`, `starts`, `bps`, `saves`, defensive contributions) are now the primary underlying stats source.
+- Understat GET API endpoints (`getLeagueData` / `getPlayerData`) run as optional, non-blocking enrichment (`shots`, `key_passes`), paired with `src/utils.understat_ready_for_gw()` and a hard deadline fallback so Understat outages or delays never stall a gameweek refresh.
+
+### ✅ Player availability feature (`chance_of_playing_next_round`)
+- `chance_of_playing_next_round` from FPL bootstrap is integrated as a model feature alongside status flags and surfaced in SHAP confidence badges on player profile pages (`app/components/shap_summary.py`).
+
+### ✅ Budget slider on Optimizer page
+- `/optimizer` exposes a configurable budget control wired directly into `FPLOptimizer` ILP constraints rather than hardcoding £100m.
+
+### ✅ Bench Boost & Free Hit chip support on Optimizer page
+- `/optimizer` includes chip selection adjusting the ILP objective and constraints (Bench Boost scores all 15 squad members; Free Hit optimises a single-GW squad).
+
+### ✅ Deployment & cold-start readiness (Render)
+- Configured `render.yaml`, `Procfile`, Gunicorn entry (`app.app:server`), SQLite WAL mode for multi-worker safety, lazy XGBoost + in-memory `shap.TreeExplainer` loading (no committed `shap_explainer.pkl`), and graceful warming-up states when predictions are not yet available after a season rollover.
 
 ---
 
@@ -53,9 +60,9 @@ Builds up a season-long record of model performance, browsable on GitHub.
 Fire **daily 09:00 UTC** via a lightweight GitHub Actions workflow (~2 min).
 
 Script would:
-- Fetch FPL bootstrap `elements[]` → check `status` field (a=available, d=doubtful, i=injured)
+- Fetch FPL bootstrap `elements[]` -> check `status` field (a=available, d=doubtful, i=injured)
 - Compare against previous day's status (stored in `data/player_status_cache.json`)
-- If any top-50 predicted player changed status → send email alert or post GitHub issue
+- If any top-50 predicted player changed status -> send email alert or post GitHub issue
 
 Most useful mid-week when injury news breaks before the transfer deadline.
 
@@ -74,27 +81,6 @@ Useful for transfer timing — buy a player before their price rises.
 
 ## Feature improvements (model)
 
-- **Opponent defensive strength** — rolling goals conceded (home/away split) as a feature.
-  Partially implemented in `FeatureEngineer._fixture_features()` via `opp_goals_conceded_avg`
-  but could be split into home/away versions.
+- **Opponent defensive strength (home/away split)** — `opp_goals_conceded_avg` is computed leak-free as of `round` in `FeatureEngineer._fixture_features()`, and could be further split into separate home vs. away defensive strength features.
 
-- **Player availability** — `chance_of_playing_next_round` from FPL API as a feature.
-  FPL exposes this as a percentage (0, 25, 50, 75, 100). Currently only `status` (a/d/i)
-  is used as a filter, not as a model feature.
-
-- **Expand Understat id_map** — re-run `notebooks/02_understat_collection.ipynb` at the
-  start of each season to pick up new signings and extend xG coverage beyond the current
-  ~65-70% theoretical maximum.
-
----
-
-## App improvements
-
-- **Budget slider on Optimizer page** — allow users to set a budget below £100m.
-  Currently hardcoded. ILP already supports a `budget` parameter.
-
-- **Bench boost / free hit chip support** — Optimizer could have a chip selector
-  that adjusts constraints (e.g. bench boost scores all 15 players).
-
-- **Deployment on Render** — Phase 8. App is Gunicorn-ready (`server = app.server`
-  in `app/app.py`, `Procfile` exists). Needs environment variable config for paths.
+- **Expand Understat `id_map` each season** — run `scripts/build_id_map.py` at the start of each season to pick up promoted clubs and new signings for supplementary Understat `shots` / `key_passes` coverage.

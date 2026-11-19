@@ -1,13 +1,13 @@
 """
 Understat async client.
 
-Wraps two Understat POST endpoints discovered via JS reverse-engineering:
+Wraps Understat's XHR GET endpoints:
 
-  POST /main/getPlayersStats/          body: league=EPL&season=YYYY
-    → season totals per player (xG, xA, shots, key_passes, etc.)
+  GET /getLeagueData/EPL/{season}
+    → season totals per player (xG, xA, shots, key_passes, etc.) under `"players"`
 
-  POST /main/getPlayerMatches/{id}     no body required
-    → match-by-match breakdown for one player across all seasons
+  GET /getPlayerData/{id}
+    → match-by-match breakdown for one player across all seasons under `"matches"`
 
 Usage
 -----
@@ -27,6 +27,7 @@ Usage
 """
 
 import asyncio
+import json
 import logging
 import ssl
 from typing import Optional
@@ -43,10 +44,13 @@ HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
+        "Chrome/131.0.0.0 Safari/537.36"
     ),
     "X-Requested-With": "XMLHttpRequest",
+    "Accept": "application/json, text/javascript, */*; q=0.01",
 }
+
+NON_RETRYABLE_STATUS_CODES = {400, 401, 403, 404, 405, 410}
 
 # Columns to keep from season totals
 PLAYER_COLS = [
@@ -77,9 +81,22 @@ MATCH_COLS = [
 ]
 
 
+def extract_epl_teams(players_df: Optional[pd.DataFrame]) -> set[str]:
+    """Extract canonical Understat EPL team names from players_df['team_title']."""
+    if players_df is None or players_df.empty or "team_title" not in players_df.columns:
+        return set()
+    teams: set[str] = set()
+    for val in players_df["team_title"].dropna().astype(str):
+        for part in val.split(","):
+            name = part.strip()
+            if name:
+                teams.add(name)
+    return teams
+
+
 class UnderstatClient:
     """
-    Async context manager wrapping the two Understat data endpoints.
+    Async context manager wrapping the two Understat XHR GET data endpoints.
 
     Parameters
     ----------
@@ -87,12 +104,25 @@ class UnderstatClient:
         Max simultaneous requests for the per-player match fetch loop.
     request_delay : float
         Seconds to sleep between individual requests (per worker).
+    timeout : float
+        Total per-request timeout in seconds (default 30s).
+    max_retries : int
+        Max attempts for retryable transient errors (default 3).
     """
 
-    def __init__(self, concurrency: int = 10, request_delay: float = 0.1):
+    def __init__(
+        self,
+        concurrency: int = 10,
+        request_delay: float = 0.1,
+        timeout: float = 30.0,
+        max_retries: int = 3,
+    ):
         self.concurrency = concurrency
         self.delay = request_delay
+        self.timeout = timeout
+        self.max_retries = max_retries
         self._session: Optional[aiohttp.ClientSession] = None
+        self._epl_teams: set[str] = set()
 
     # ------------------------------------------------------------------
     # Context manager
@@ -101,7 +131,12 @@ class UnderstatClient:
     async def __aenter__(self):
         ssl_ctx = ssl.create_default_context(cafile=certifi.where())
         connector = aiohttp.TCPConnector(ssl=ssl_ctx)
-        self._session = aiohttp.ClientSession(connector=connector, headers=HEADERS)
+        client_timeout = aiohttp.ClientTimeout(total=self.timeout)
+        self._session = aiohttp.ClientSession(
+            connector=connector,
+            headers=HEADERS,
+            timeout=client_timeout,
+        )
         return self
 
     async def __aexit__(self, *args):
@@ -112,25 +147,47 @@ class UnderstatClient:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    async def _post(self, path: str, data: Optional[dict] = None) -> dict:
-        """POST with retry logic (up to 3 attempts, exponential backoff: 1s, 2s)."""
-        url = f"{BASE_URL}/{path}"
-        max_retries = 3
+    async def _get(self, path: str, referer: Optional[str] = None) -> dict:
+        """
+        GET JSON with retry logic (exponential backoff: 1s, 2s, ...).
 
-        for attempt in range(max_retries):
+        Retries transient aiohttp.ClientError, asyncio.TimeoutError, and
+        JSON decoding errors. Does NOT retry permanent 4xx errors such as
+        404 or 405.
+        """
+        url = f"{BASE_URL}/{path.lstrip('/')}"
+        req_headers = {"Referer": referer} if referer else None
+
+        for attempt in range(self.max_retries):
             try:
-                async with self._session.post(url, data=data) as resp:
+                async with self._session.get(url, headers=req_headers) as resp:
+                    if resp.status in NON_RETRYABLE_STATUS_CODES:
+                        resp.raise_for_status()
                     resp.raise_for_status()
-                    return await resp.json(content_type=None)
-            except aiohttp.ClientError:
-                if attempt == max_retries - 1:
+                    payload = await resp.json(content_type=None)
+                    if not isinstance(payload, dict):
+                        raise ValueError(f"Unexpected JSON payload type from {path}: {type(payload).__name__}")
+                    return payload
+            except aiohttp.ClientResponseError as e:
+                if e.status in NON_RETRYABLE_STATUS_CODES or attempt == self.max_retries - 1:
                     raise
                 wait_time = 2 ** attempt
                 logger.warning(
-                    f"Request to {path} failed, retrying in {wait_time}s... "
-                    f"(attempt {attempt + 1}/{max_retries})"
+                    f"Request to {path} failed (HTTP {e.status}), retrying in {wait_time}s... "
+                    f"(attempt {attempt + 1}/{self.max_retries})"
                 )
                 await asyncio.sleep(wait_time)
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, json.JSONDecodeError) as e:
+                if attempt == self.max_retries - 1:
+                    raise
+                wait_time = 2 ** attempt
+                logger.warning(
+                    f"Request to {path} failed ({type(e).__name__}), retrying in {wait_time}s... "
+                    f"(attempt {attempt + 1}/{self.max_retries})"
+                )
+                await asyncio.sleep(wait_time)
+
+        raise RuntimeError(f"Exhausted retries fetching {path}")
 
     # ------------------------------------------------------------------
     # Public methods
@@ -138,12 +195,12 @@ class UnderstatClient:
 
     async def get_league_players(self, season: str) -> pd.DataFrame:
         """
-        Return season totals for all EPL players.
+        Return season totals for all EPL players via GET /getLeagueData/EPL/{season}.
 
         Parameters
         ----------
         season : str
-            Season start year (e.g. "2025" for the 2025/26 season).
+            Season start year (e.g. "2026" for the 2026/27 season).
 
         Returns
         -------
@@ -152,9 +209,11 @@ class UnderstatClient:
             shots, key_passes, team_title, position.
         """
         logger.info(f"Fetching EPL player stats for season {season}...")
-        payload = {"league": "EPL", "season": season}
-        data = await self._post("main/getPlayersStats/", data=payload)
+        referer = f"{BASE_URL}/league/EPL/{season}"
+        data = await self._get(f"getLeagueData/EPL/{season}", referer=referer)
         players = data.get("players", [])
+        if not players:
+            return pd.DataFrame(columns=PLAYER_COLS)
 
         df = pd.DataFrame(players)
         cols = [c for c in PLAYER_COLS if c in df.columns]
@@ -165,27 +224,22 @@ class UnderstatClient:
             if col in df.columns:
                 df[col] = pd.to_numeric(df[col], errors="coerce")
 
-        logger.info(f"  {len(df)} players returned.")
+        # Cache EPL team titles so subsequent get_all_player_matches calls can filter cleanly
+        self._epl_teams = extract_epl_teams(df)
+
+        logger.info(f"  {len(df)} players returned ({len(self._epl_teams)} EPL teams).")
         return df
 
     async def get_player_matches(self, understat_id: int | str) -> pd.DataFrame:
         """
-        Return match-by-match stats for a single player, across all seasons
-        Understat has data for. Callers typically filter to one season via
-        `get_all_player_matches`'s `season_filter` parameter.
+        Return match-by-match stats for a single player via GET /getPlayerData/{id}.
 
-        Parameters
-        ----------
-        understat_id : int | str
-            Understat's internal player ID (from get_league_players).
-
-        Returns
-        -------
-        pd.DataFrame
-            One row per match. Empty DataFrame if the player has no data.
+        Supports both top-level `"matches"` (current API) and legacy
+        `"response": {"matches": ...}` nesting.
         """
-        data = await self._post(f"main/getPlayerMatches/{understat_id}")
-        matches = data.get("response", {}).get("matches", [])
+        referer = f"{BASE_URL}/player/{understat_id}"
+        data = await self._get(f"getPlayerData/{understat_id}", referer=referer)
+        matches = data.get("matches") or data.get("response", {}).get("matches", [])
 
         if not matches:
             return pd.DataFrame()
@@ -196,8 +250,10 @@ class UnderstatClient:
         df = df[cols].copy()
 
         # Cast numeric columns
-        for col in ["goals", "xG", "assists", "xA", "shots", "key_passes",
-                    "npg", "npxG", "xGChain", "xGBuildup", "time"]:
+        for col in [
+            "goals", "xG", "assists", "xA", "shots", "key_passes",
+            "npg", "npxG", "xGChain", "xGBuildup", "time",
+        ]:
             if col in df.columns:
                 df[col] = pd.to_numeric(df[col], errors="coerce")
 
@@ -209,6 +265,7 @@ class UnderstatClient:
         understat_ids: list,
         season_filter: str,
         log_every: int = 50,
+        epl_teams: Optional[set[str]] = None,
     ) -> pd.DataFrame:
         """
         Fetch match-by-match stats for all players concurrently.
@@ -218,38 +275,50 @@ class UnderstatClient:
         understat_ids : list
             List of Understat player IDs (strings or ints).
         season_filter : str
-            Keep only matches from this season year (e.g. "2025").
+            Keep only matches from this season year (e.g. "2026").
         log_every : int
             Log progress every N players.
+        epl_teams : set[str] | None
+            Optional set of EPL team titles used to filter out non-EPL
+            league matches (Serie A / Bundesliga / etc.). When omitted,
+            falls back to the teams observed during `get_league_players()`.
 
         Returns
         -------
         pd.DataFrame
-            One row per player per match, filtered to season_filter.
+            One row per player per EPL match, filtered to season_filter.
         """
+        active_teams = epl_teams if epl_teams is not None else (self._epl_teams or None)
         semaphore = asyncio.Semaphore(self.concurrency)
         results = []
         total = len(understat_ids)
 
-        async def fetch_one(pid, index):
+        async def fetch_one(pid):
             async with semaphore:
                 try:
                     df = await self.get_player_matches(pid)
                     if not df.empty and season_filter:
-                        df = df[df["season"] == season_filter]
-                    await asyncio.sleep(self.delay)
+                        df = df[df["season"].astype(str) == str(season_filter)]
+                    if (
+                        not df.empty
+                        and active_teams
+                        and {"h_team", "a_team"}.issubset(df.columns)
+                    ):
+                        df = df[df["h_team"].isin(active_teams) & df["a_team"].isin(active_teams)]
+                    if self.delay > 0:
+                        await asyncio.sleep(self.delay)
                     return df
                 except Exception as e:
                     logger.warning(f"  Skipped player {pid}: {e}")
                     return pd.DataFrame()
 
-        tasks = [fetch_one(pid, i) for i, pid in enumerate(understat_ids)]
+        tasks = [fetch_one(pid) for pid in understat_ids]
 
         for i, coro in enumerate(asyncio.as_completed(tasks)):
             df = await coro
             if not df.empty:
                 results.append(df)
-            if i % log_every == 0:
+            if log_every and i % log_every == 0:
                 logger.info(f"  {i}/{total} players fetched...")
 
         if not results:

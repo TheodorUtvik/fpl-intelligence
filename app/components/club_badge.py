@@ -12,9 +12,12 @@ TEAM_LOGO_FILES = {
     "BRE": "england_brentford.football-logos.cc.svg",
     "BUR": "england_burnley.football-logos.cc.svg",
     "CHE": "england_chelsea.football-logos.cc.svg",
+    "COV": "england_coventry-city.football-logos.cc.png",
     "CRY": "england_crystal-palace.football-logos.cc.svg",
     "EVE": "england_everton.football-logos.cc.svg",
     "FUL": "england_fulham.football-logos.cc.svg",
+    "HUL": "england_hull-city.football-logos.cc.png",
+    "IPS": "england_ipswich.football-logos.cc.png",
     "LEE": "england_leeds-united.football-logos.cc.svg",
     "LIV": "england_liverpool.football-logos.cc.svg",
     "MCI": "england_manchester-city.football-logos.cc.svg",
@@ -29,17 +32,21 @@ TEAM_LOGO_FILES = {
 
 
 def render_club_badge(team_code: str | None) -> html.Span:
-    code = (team_code or "").upper()
+    code = (team_code or "").strip().upper()
     logo = TEAM_LOGO_FILES.get(code)
 
     logo_child = (
         html.Img(
             src=f"/assets/logos/{logo}",
-            alt=f"{code} logo",
+            alt=f"{code} badge",
             className="club-badge-img",
         )
         if logo
-        else html.Span("", className="club-badge-img")
+        else html.Span(
+            "",
+            className="club-badge-img club-badge-empty",
+            **{"aria-hidden": "true"},
+        )
     )
 
     children = [
@@ -47,4 +54,4 @@ def render_club_badge(team_code: str | None) -> html.Span:
         html.Span(logo_child, className="club-badge-slot"),
     ]
 
-    return html.Span(children, className="club-badge-wrap")
+    return html.Span(children, className="club-badge club-badge-wrap")

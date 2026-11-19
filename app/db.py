@@ -1,78 +1,67 @@
-"""
-app/db.py
-
-SQLite persistence for user team management.
-Single-user now; schema multi-user-ready.
-"""
+"""SQLite schema and connections for persistent FPL plans."""
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "fpl.db"
-
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (
-    user_id    INTEGER PRIMARY KEY,
-    username   TEXT    UNIQUE NOT NULL,
-    email      TEXT    UNIQUE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS teams (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id         INTEGER NOT NULL REFERENCES users(user_id),
-    player_id       INTEGER NOT NULL,
-    purchase_price  REAL    NOT NULL,
-    selling_price   REAL    NOT NULL,
-    is_captain      INTEGER DEFAULT 0,
-    is_vice_captain INTEGER DEFAULT 0,
-    bench_order     INTEGER,
-    updated_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS team_meta (
-    user_id        INTEGER PRIMARY KEY REFERENCES users(user_id),
-    bank_balance   REAL    DEFAULT 0.0,
-    free_transfers INTEGER DEFAULT 1,
-    fpl_team_id    INTEGER,
-    updated_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-"""
-
-# Fixed user_id so we always know which row is the test user.
-# Switch DEFAULT_USER_ID to 1 (or a DB lookup) when real auth is added.
 DEFAULT_USER_ID = 123
 
-# GW37 squad from FPL team 11405847.
-# bench_order: None = starter, 1-4 = bench slot.
-_SEED_TEAM = [
-    # Starters
-    {"player_id":   1, "price": 6.2, "is_cap": 0, "is_vice": 0, "bench": None},  # Raya
-    {"player_id":   5, "price": 7.3, "is_cap": 0, "is_vice": 0, "bench": None},  # Gabriel
-    {"player_id": 373, "price": 6.0, "is_cap": 0, "is_vice": 0, "bench": None},  # Virgil
-    {"player_id": 260, "price": 5.1, "is_cap": 0, "is_vice": 0, "bench": None},  # Guéhi
-    {"player_id": 411, "price": 5.3, "is_cap": 0, "is_vice": 0, "bench": None},  # O'Reilly
-    {"player_id": 449, "price": 10.4,"is_cap": 1, "is_vice": 0, "bench": None},  # B.Fernandes (C)
-    {"player_id": 783, "price": 5.6, "is_cap": 0, "is_vice": 1, "bench": None},  # Groß (V)
-    {"player_id": 450, "price": 8.1, "is_cap": 0, "is_vice": 0, "bench": None},  # Cunha
-    {"player_id": 458, "price": 4.7, "is_cap": 0, "is_vice": 0, "bench": None},  # Mainoo
-    {"player_id": 624, "price": 7.7, "is_cap": 0, "is_vice": 0, "bench": None},  # Bowen
-    {"player_id": 430, "price": 14.7,"is_cap": 0, "is_vice": 0, "bench": None},  # Haaland
-    # Bench
-    {"player_id": 470, "price": 4.0, "is_cap": 0, "is_vice": 0, "bench": 1},    # Dúbravka
-    {"player_id":  72, "price": 5.2, "is_cap": 0, "is_vice": 0, "bench": 2},    # Senesi
-    {"player_id": 517, "price": 5.6, "is_cap": 0, "is_vice": 0, "bench": 3},    # Anderson
-    {"player_id": 100, "price": 4.6, "is_cap": 0, "is_vice": 0, "bench": 4},    # Kroupi.Jr
-]
+_INIT_LOCK = threading.Lock()
+
+_SCHEMA_STATEMENTS = (
+    """
+    CREATE TABLE IF NOT EXISTS users (
+        user_id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL,
+        email TEXT UNIQUE, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS teams (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(user_id),
+        player_id INTEGER NOT NULL, purchase_price REAL NOT NULL,
+        selling_price REAL NOT NULL, is_captain INTEGER DEFAULT 0,
+        is_vice_captain INTEGER DEFAULT 0, bench_order INTEGER,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS team_meta (
+        user_id INTEGER PRIMARY KEY REFERENCES users(user_id),
+        bank_balance REAL DEFAULT 0.0, free_transfers INTEGER DEFAULT 1,
+        fpl_team_id INTEGER, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+)
+
+_SCHEMA = ";\n".join(stmt.strip() for stmt in _SCHEMA_STATEMENTS) + ";\n"
+
+_META_COLUMNS = {
+    "original_squad_json": "TEXT", "original_bank": "REAL", "original_ft": "INTEGER",
+    "season": "TEXT", "imported_gw": "INTEGER", "plan_gw": "INTEGER",
+    "imported_at": "TEXT", "plan_deadline": "TEXT", "active_chip": "TEXT",
+    "wildcard": "INTEGER NOT NULL DEFAULT 0",
+    "transfers_made": "INTEGER NOT NULL DEFAULT 0",
+    "initial_free_transfers": "INTEGER NOT NULL DEFAULT 1",
+    "finances_confirmed": "INTEGER NOT NULL DEFAULT 0",
+    "history_json": "TEXT NOT NULL DEFAULT '[]'",
+    "baseline_json": "TEXT", "revision": "INTEGER NOT NULL DEFAULT 0",
+}
+
+_REQUIRED_TABLES = {"users", "teams", "team_meta"}
 
 
 @contextmanager
 def get_conn():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DB_PATH))
+    conn = sqlite3.connect(str(DB_PATH), timeout=15)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA foreign_keys = ON")
     try:
         yield conn
@@ -84,48 +73,70 @@ def get_conn():
         conn.close()
 
 
+def _schema_ready(conn: sqlite3.Connection) -> bool:
+    tables = {
+        row["name"]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    if not _REQUIRED_TABLES.issubset(tables):
+        return False
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(team_meta)")}
+    if not set(_META_COLUMNS).issubset(columns):
+        return False
+    user_exists = conn.execute(
+        "SELECT 1 FROM users WHERE user_id = ? LIMIT 1", (DEFAULT_USER_ID,)
+    ).fetchone()
+    if not user_exists:
+        return False
+    index_exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'teams_user_player' LIMIT 1"
+    ).fetchone()
+    if not index_exists:
+        duplicates = conn.execute(
+            "SELECT 1 FROM teams GROUP BY user_id, player_id HAVING COUNT(*) > 1 LIMIT 1"
+        ).fetchone()
+        if not duplicates:
+            return False
+    return True
+
+
 def init_db() -> None:
-    with get_conn() as conn:
-        conn.executescript(_SCHEMA)
-        for ddl in [
-            "ALTER TABLE team_meta ADD COLUMN original_squad_json TEXT",
-            "ALTER TABLE team_meta ADD COLUMN original_bank REAL",
-            "ALTER TABLE team_meta ADD COLUMN original_ft INTEGER",
-        ]:
+    """Migrate without changing existing ownership or inventing a demo squad."""
+    with _INIT_LOCK:
+        for attempt in range(4):
             try:
-                conn.execute(ddl)
-            except Exception:
-                pass
-
-        user_exists = conn.execute(
-            "SELECT 1 FROM users WHERE user_id = ?", (DEFAULT_USER_ID,)
-        ).fetchone()
-        if not user_exists:
-            conn.execute(
-                "INSERT INTO users (user_id, username, email) VALUES (?, ?, ?)",
-                (DEFAULT_USER_ID, "theodor", "theodor.utvik@gmail.com"),
-            )
-
-        team_exists = conn.execute(
-            "SELECT 1 FROM teams WHERE user_id = ?", (DEFAULT_USER_ID,)
-        ).fetchone()
-        if not team_exists:
-            conn.executemany(
-                """INSERT INTO teams
-                   (user_id, player_id, purchase_price, selling_price,
-                    is_captain, is_vice_captain, bench_order)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                [
-                    (DEFAULT_USER_ID, p["player_id"], p["price"], p["price"],
-                     p["is_cap"], p["is_vice"], p["bench"])
-                    for p in _SEED_TEAM
-                ],
-            )
-            conn.execute(
-                """INSERT INTO team_meta (user_id, bank_balance, free_transfers, fpl_team_id)
-                   VALUES (?, ?, ?, ?)""",
-                (DEFAULT_USER_ID, 3.5, 1, 11405847),
-            )
+                with get_conn() as conn:
+                    if _schema_ready(conn):
+                        return
+                    conn.execute("BEGIN IMMEDIATE")
+                    for stmt in _SCHEMA_STATEMENTS:
+                        conn.execute(stmt)
+                    columns = {r["name"] for r in conn.execute("PRAGMA table_info(team_meta)")}
+                    for name, sql_type in _META_COLUMNS.items():
+                        if name not in columns:
+                            conn.execute(f"ALTER TABLE team_meta ADD COLUMN {name} {sql_type}")
+                    conn.execute(
+                        "INSERT OR IGNORE INTO users (user_id, username) VALUES (?, ?)",
+                        (DEFAULT_USER_ID, "theodor"),
+                    )
+                    # Keep corrupt legacy rows available for diagnosis/reimport. A unique
+                    # index cannot be installed over those rows; mutation validation still
+                    # rejects them, and the next startup after reimport installs the index.
+                    duplicates = conn.execute(
+                        "SELECT 1 FROM teams GROUP BY user_id, player_id HAVING COUNT(*) > 1 LIMIT 1"
+                    ).fetchone()
+                    if not duplicates:
+                        conn.execute(
+                            "CREATE UNIQUE INDEX IF NOT EXISTS teams_user_player "
+                            "ON teams(user_id, player_id)"
+                        )
+                return
+            except sqlite3.OperationalError as exc:
+                msg = str(exc).lower()
+                if attempt < 3 and ("locked" in msg or "busy" in msg):
+                    time.sleep(0.05 * (attempt + 1))
+                    continue
+                raise
 
 
 def get_default_user_id() -> int:

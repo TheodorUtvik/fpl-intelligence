@@ -38,6 +38,8 @@ def current_season_start_year(events: pd.DataFrame) -> str:
     season. Matches the bare-year format Understat's `season` API
     parameter expects (e.g. "2026" for the 2026/27 season).
     """
+    if events is None or events.empty:
+        raise ValueError("Cannot derive season start year from empty events DataFrame.")
     gw1 = events.sort_values("id").iloc[0]
     return str(pd.to_datetime(gw1["deadline_time"]).year)
 
@@ -58,21 +60,32 @@ def understat_ready_for_gw(
     Return True once Understat has enough match rows for gameweek `gw` to
     be considered complete.
 
-    Uses the raw match row count rather than derived xG coverage — xG
-    coverage is structurally capped well below 100% (unmapped players,
-    goalkeepers always at xG=0) so it can't reliably signal "Understat has
-    caught up", only "some rows exist". The threshold scales with the
-    actual fixture count for the GW so blank/double gameweeks don't need
-    a special case.
+    Normalises both fixture kickoffs and Understat match dates to UTC
+    calendar days so date-only Understat timestamps (midnight UTC) are not
+    dropped on Day-1 Saturday matches, and bounds to [gw_start, gw_end] so
+    future gameweeks cannot bleed into the count.
     """
+    if fixtures is None or fixtures.empty or "event" not in fixtures.columns:
+        return True
+
     gw_fixtures = fixtures[fixtures["event"] == gw]
     if gw_fixtures.empty:
         return True  # blank gameweek for this event — nothing to wait for
 
+    if us_matches is None or us_matches.empty or "date" not in us_matches.columns:
+        return False
+
+    if "kickoff_time" not in gw_fixtures.columns:
+        return False
+    gw_kickoffs = pd.to_datetime(gw_fixtures["kickoff_time"], utc=True, errors="coerce").dropna()
+    if gw_kickoffs.empty:
+        return False
+
     threshold = len(gw_fixtures) * min_rows_per_fixture
-    gw_start  = pd.to_datetime(gw_fixtures["kickoff_time"], utc=True).min()
-    match_dates = pd.to_datetime(us_matches["date"], utc=True, errors="coerce")
-    recent = us_matches[match_dates >= gw_start]
+    gw_start = gw_kickoffs.min().normalize()
+    gw_end = gw_kickoffs.max().normalize()
+    match_dates = pd.to_datetime(us_matches["date"], utc=True, errors="coerce").dt.normalize()
+    recent = us_matches[(match_dates >= gw_start) & (match_dates <= gw_end)]
     return len(recent) >= threshold
 
 
@@ -87,9 +100,12 @@ def completeness_threshold(counts: pd.Series, frac: float = 0.85, floor: int = 1
     `floor` is a sanity minimum so a single, still-partial round can't
     trivially pass just because there's nothing yet to compare it against.
     """
-    if counts.empty:
+    if counts is None or counts.empty:
         return floor
-    return max(int(counts.median() * frac), floor)
+    median = counts.median()
+    if pd.isna(median):
+        return floor
+    return max(int(median * frac), floor)
 
 
 def archive_season(root: Path, label: str) -> bool:
